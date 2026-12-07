@@ -5,3 +5,16 @@
 *.jpg binary
 *.jpeg binary
 *.ico binary
+*.tif binary
+*.tiff binary
+*.psd binary
+*.jxl binary
+*.tga binary
+*.qoi binary
+*.cur binary
+*.svgz binary
+*.pbm binary
+*.pgm binary
+*.ppm binary
+*.pnm binary
+*.wasm binary

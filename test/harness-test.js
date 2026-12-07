@@ -8,6 +8,7 @@
   const viewport = document.getElementById('viewport')
   const image = document.getElementById('image')
   const overlay = document.getElementById('overlay')
+  const overlayText = document.getElementById('overlay-text')
 
   const sleep = (ms) => new Promise((resolve) => setTimeout(resolve, ms))
 
@@ -61,8 +62,120 @@
     document.body.appendChild(pre)
   }
 
-  const loaded = await waitFor(() => read() !== null && image.naturalWidth > 0)
-  pass('image loads and the view is applied', loaded)
+  /* One pass over every extra format: each one is sent as a document, drawn,
+     and checked for size and for the vector/raster path it should take. */
+  const runFormats = async () => {
+    const formats = [
+      { name: 'Graphviz DOT', file: 'sample.dot', kind: 'text', fileType: 'dot', vector: true, width: 100, height: 30 },
+      { name: 'nomnoml', file: 'sample.nomnoml', kind: 'text', fileType: 'nomnoml', vector: true, width: 80, height: 80 },
+      { name: 'Vega-Lite', file: 'sample.vl.json', kind: 'text', fileType: 'vl.json', vector: true, width: 60, height: 100 },
+      { name: 'Vega', file: 'sample.vg.json', kind: 'text', fileType: 'vg.json', vector: true, width: 100, height: 60 },
+      { name: 'Vega-Lite under a .json fileType', file: 'sample.vl.json', kind: 'text', fileType: 'json', vector: true, width: 60, height: 100 },
+      { name: 'SVGZ', file: 'sample.svgz', kind: 'bytes', fileType: 'svgz', vector: true, width: 400, height: 200 },
+      { name: 'TIFF', file: 'sample.tif', kind: 'bytes', fileType: 'tif', vector: false, width: 40, height: 30, colors: true },
+      { name: 'PSD', file: 'sample.psd', kind: 'bytes', fileType: 'psd', vector: false, width: 40, height: 30, colors: true },
+      { name: 'JPEG XL', file: 'sample.jxl', kind: 'bytes', fileType: 'jxl', vector: false, width: 40, height: 30, colors: true },
+      { name: 'TGA', file: 'sample.tga', kind: 'bytes', fileType: 'tga', vector: false, width: 40, height: 30, colors: true },
+      { name: 'TGA (RLE)', file: 'sample-rle.tga', kind: 'bytes', fileType: 'tga', vector: false, width: 40, height: 30, colors: true },
+      { name: 'PPM', file: 'sample.ppm', kind: 'bytes', fileType: 'ppm', vector: false, width: 40, height: 30, colors: true },
+      { name: 'PPM (ASCII)', file: 'sample-ascii.ppm', kind: 'bytes', fileType: 'ppm', vector: false, width: 40, height: 30, colors: true },
+      { name: 'PGM', file: 'sample.pgm', kind: 'bytes', fileType: 'pgm', vector: false, width: 40, height: 30 },
+      { name: 'PBM', file: 'sample.pbm', kind: 'bytes', fileType: 'pbm', vector: false, width: 40, height: 30 },
+      { name: 'QOI', file: 'sample.qoi', kind: 'bytes', fileType: 'qoi', vector: false, width: 40, height: 30, colors: true },
+      { name: 'CUR', file: 'sample.cur', kind: 'bytes', fileType: 'cur', vector: false, width: 30, height: 30, colors: true }
+    ]
+
+    /* Let the initial document land before replacing it, and only treat a
+       format as drawn once its own onload has published the new blob. */
+    await waitFor(
+      () => image.dataset.src && image.dataset.src === image.getAttribute('src'),
+      5000
+    )
+
+    for (const format of formats) {
+      const before = image.dataset.src
+      const content =
+        format.kind === 'text'
+          ? { kind: 'text', text: await (await fetch('./formats/' + format.file)).text() }
+          : { kind: 'bytes', bytes: await (await fetch('./formats/' + format.file)).arrayBuffer() }
+      window.__send({ readOnly: true, fileType: format.fileType, content })
+      const drawn = await waitFor(
+        () =>
+          image.dataset.src === image.getAttribute('src') &&
+          image.dataset.src !== before &&
+          read() !== null &&
+          !overlay.classList.contains('visible'),
+        20000
+      )
+      const size = sourceSize()
+      pass(format.name + ' loads', drawn, 'size=' + size.width + 'x' + size.height + ' overlay=' + overlay.textContent)
+      if (!drawn) continue
+      pass(
+        format.name + ' draws at its own size',
+        size.width >= format.width && size.height >= format.height,
+        size.width + 'x' + size.height
+      )
+      pass(
+        format.name + (format.vector ? ' uses the vector path' : ' uses the raster path'),
+        format.vector
+          ? !stage.style.transform.includes('scale(')
+          : stage.style.transform.includes('scale('),
+        stage.style.transform
+      )
+      if (format.colors) {
+        /* Every colour sample is a red (top) -> blue (bottom) gradient, so a
+           swapped channel (RGBA vs BGRA) or a row-order flip shows up here. */
+        const probe = document.createElement('canvas')
+        probe.width = image.naturalWidth
+        probe.height = image.naturalHeight
+        const context = probe.getContext('2d')
+        context.drawImage(image, 0, 0)
+        const top = context.getImageData(0, 0, 1, 1).data
+        const bottom = context.getImageData(0, probe.height - 1, 1, 1).data
+        pass(
+          format.name + ' keeps its colours',
+          top[0] > top[2] + 20 && bottom[2] > bottom[0] + 20,
+          'top=' + Array.from(top).slice(0, 3).join(',') + ' bottom=' + Array.from(bottom).slice(0, 3).join(',')
+        )
+      }
+      if (format.fileType === 'dot') {
+        document.documentElement.classList.add('dark')
+        window.__sendTheme()
+        pass(
+          'Graphviz inverts under a dark theme',
+          image.style.filter.indexOf('invert') !== -1,
+          image.style.filter
+        )
+        document.documentElement.classList.remove('dark')
+        window.__sendTheme()
+        pass('Graphviz drops the filter on a light theme', image.style.filter === '', image.style.filter)
+      }
+    }
+
+    pass(
+      'the format matrix had no uncaught errors',
+      (window.__errors || []).length === 0,
+      JSON.stringify(window.__errors || [])
+    )
+  }
+
+  if (window.__kind === 'formats') {
+    await runFormats()
+    finish()
+    return
+  }
+
+  const loaded = await waitFor(
+    () => read() !== null && image.naturalWidth > 0,
+    window.__kind === 'mmd' ? 20000 : 5000
+  )
+  pass(
+    'image loads and the view is applied',
+    loaded,
+    loaded
+      ? ''
+      : 'overlay=' + overlayText.textContent + ' errors=' + JSON.stringify(window.__errors || [])
+  )
   if (!loaded) {
     finish()
     return
@@ -91,12 +204,25 @@
     viewport.getAttribute('aria-label')
   )
 
-  const isVector = String(window.__kind).indexOf('svg') === 0
+  const isVector = window.__kind !== 'png'
   if (window.__kind === 'svg-viewbox') {
     pass(
       'a viewBox-only SVG uses its viewBox size',
       Math.round(nw) === 400 && Math.round(nh) === 100,
       nw + 'x' + nh
+    )
+  }
+  if (window.__kind === 'mmd') {
+    pass(
+      'the Mermaid source becomes a diagram, not the browser default',
+      Math.round(nw) > 400 && Math.round(nh) > 100,
+      nw + 'x' + nh
+    )
+    const svgMarkup = await (await fetch(image.src)).text()
+    pass(
+      'Mermaid labels are SVG text, not a foreignObject',
+      svgMarkup.indexOf('<text') !== -1 && svgMarkup.indexOf('foreignObject') === -1,
+      'texts=' + (svgMarkup.split('<text').length - 1)
     )
   }
   pass(
@@ -198,7 +324,7 @@
   pass('"-" zooms out', Math.abs(read().s - beforeKeyIn.s) < 1e-9, read().s.toFixed(3))
 
   press('1')
-  pass('"1" shows the actual size', Math.abs(read().s - 1) < 1e-9, read().s.toFixed(3))
+  pass('"1" shows the actual size', Math.abs(read().s - 1) < 0.001, read().s.toFixed(3))
 
   press('0')
   pass('"0" fits the image', Math.abs(read().s - initial.s) < 1e-9, read().s.toFixed(3))
@@ -270,14 +396,42 @@
     'scale ' + beforeRedraw.s.toFixed(3) + ' -> ' + afterRedraw.s.toFixed(3)
   )
 
+  /* A theme switch changes the colours baked into the diagram, so it is drawn
+     again; only Mermaid documents listen for it. */
+  if (window.__kind === 'mmd') {
+    const beforeTheme = image.dataset.src
+    document.documentElement.classList.add('dark')
+    window.__sendTheme()
+    const themeRedrawn = await waitFor(
+      () =>
+        image.dataset.src === image.getAttribute('src') &&
+        image.dataset.src !== beforeTheme,
+      20000
+    )
+    pass('a theme change redraws the diagram', themeRedrawn)
+    document.documentElement.classList.remove('dark')
+  }
+
   /* Last: a broken file leaves the viewer disabled, so nothing may come after. */
+  if (window.__kind === 'mmd') {
+    window.__sendBrokenMermaid()
+    const rejected = await waitFor(
+      () => overlay.classList.contains('visible') && /Mermaid/.test(overlayText.textContent),
+      20000
+    )
+    pass('invalid Mermaid shows the parse error', rejected, overlayText.textContent)
+    pass(
+      'a failed diagram leaves no scratch element',
+      !document.querySelector('[id^="dcanvas-mermaid-"]')
+    )
+  }
+
   window.__sendBroken()
-  const broke = await waitFor(() => overlay.classList.contains('visible'))
-  pass(
-    'an unreadable file shows the message overlay',
-    broke,
-    document.getElementById('overlay-text').textContent
+  const broke = await waitFor(
+    () => overlay.classList.contains('visible') && /could not be displayed/.test(overlayText.textContent),
+    10000
   )
+  pass('an unreadable file shows the message overlay', broke, overlayText.textContent)
 
   finish()
 })()

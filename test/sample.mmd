@@ -1,0 +1,6 @@
+flowchart LR
+  A[Canvas View] --> B{File type}
+  B -->|image| C[Raster]
+  B -->|svg| D[Vector]
+  B -->|mmd| E[Mermaid source]
+  E --> F[Rendered SVG]

@@ -2,10 +2,10 @@
   "manifestVersion": 2,
   "id": "canvas-view",
   "name": "Canvas View",
-  "version": "1.0.1",
+  "version": "1.2.0",
   "publisher": "wurenrumian",
   "license": "MIT",
-  "description": "Views images and SVGs on a canvas: drag to pan, wheel to zoom.",
+  "description": "Views images, SVGs and text diagrams on a canvas: drag to pan, wheel to zoom.",
   "author": {
     "name": "wurenrumian"
   },
@@ -33,7 +33,19 @@
           ".webp",
           ".bmp",
           ".ico",
-          ".avif"
+          ".avif",
+          ".tif",
+          ".tiff",
+          ".psd",
+          ".jxl",
+          ".tga",
+          ".ppm",
+          ".pgm",
+          ".pbm",
+          ".pnm",
+          ".qoi",
+          ".cur",
+          ".svgz"
         ],
         "entry": "editor/viewer.html",
         "priority": "default",
@@ -42,7 +54,16 @@
       {
         "id": "canvas-svg",
         "title": "Canvas",
-        "extensions": [".svg"],
+        "extensions": [
+          ".svg",
+          ".mmd",
+          ".dot",
+          ".gv",
+          ".nomnoml",
+          ".vl.json",
+          ".vg.json",
+          ".vega.json"
+        ],
         "entry": "editor/viewer.html",
         "priority": "default",
         "contentKind": "text"

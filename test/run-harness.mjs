@@ -4,7 +4,7 @@
 //
 // Everything Chrome writes lives in a temporary folder, so the plugin folder
 // stays clean (Orca hashes every file in it when the folder is loaded).
-import { mkdir, mkdtemp, readFile, rm, writeFile } from 'node:fs/promises'
+import { cp, mkdir, mkdtemp, readFile, rm, writeFile } from 'node:fs/promises'
 import { existsSync } from 'node:fs'
 import { spawn } from 'node:child_process'
 import os from 'node:os'
@@ -40,6 +40,7 @@ const viewer = (await readFile(path.join(root, 'editor/viewer.html'), 'utf8')).r
 const pngBase64 = (await readFile(path.join(root, 'test/sample.png'))).toString('base64')
 const svgText = await readFile(path.join(root, 'test/sample.svg'), 'utf8')
 const viewBoxSvgText = await readFile(path.join(root, 'test/sample-viewbox.svg'), 'utf8')
+const mmdText = await readFile(path.join(root, 'test/sample.mmd'), 'utf8')
 
 const appMarker = '    <script>\n      ;(() => {'
 if (!viewer.includes(appMarker)) throw new Error('could not find the viewer script tag')
@@ -52,11 +53,13 @@ const sleep = (ms) => new Promise((resolve) => setTimeout(resolve, ms))
 
 function mockFor(kind) {
   const documentSource =
-    kind === 'png'
+    kind === 'png' || kind === 'formats'
       ? `{ version: 1, readOnly: true, fileType: 'png', content: { kind: 'bytes', bytes: window.__pngBytes() } }`
-      : `{ version: 1, readOnly: true, fileType: 'svg', content: { kind: 'text', text: ${
-          kind === 'svg-viewbox' ? JSON.stringify(viewBoxSvgText) : JSON.stringify(svgText)
-        } } }`
+      : kind === 'mmd'
+        ? `{ version: 1, readOnly: true, fileType: 'mmd', content: { kind: 'text', text: ${JSON.stringify(mmdText)} } }`
+        : `{ version: 1, readOnly: true, fileType: 'svg', content: { kind: 'text', text: ${
+            kind === 'svg-viewbox' ? JSON.stringify(viewBoxSvgText) : JSON.stringify(svgText)
+          } } }`
 
   return `window.__errors = []
 window.__kind = '${kind}'
@@ -78,12 +81,25 @@ window.orca = {
       window.__handler = handler
       setTimeout(function () { window.__sendDocument() }, 10)
     }
+  },
+  on(event, handler) {
+    window.__listeners = window.__listeners || {}
+    window.__listeners[event] = handler
   }
+}
+window.__sendTheme = function () {
+  if (window.__listeners && window.__listeners.theme) window.__listeners.theme()
 }
 window.__sendDocument = function () {
   if (!window.__handler) return
   window.__version += 1
   const doc = ${documentSource}
+  doc.version = window.__version
+  window.__handler(doc)
+}
+window.__send = function (doc) {
+  if (!window.__handler) return
+  window.__version += 1
   doc.version = window.__version
   window.__handler(doc)
 }
@@ -94,6 +110,15 @@ window.__sendBroken = function () {
     readOnly: true,
     fileType: 'png',
     content: { kind: 'bytes', bytes: new Uint8Array([0, 1, 2, 3]).buffer }
+  })
+}
+window.__sendBrokenMermaid = function () {
+  if (!window.__handler) return
+  window.__handler({
+    version: 98,
+    readOnly: true,
+    fileType: 'mmd',
+    content: { kind: 'text', text: 'flowchart LR\\n  A -->' }
   })
 }
 `
@@ -154,7 +179,7 @@ const expression = `new Promise((resolve) => {
   const tick = () => {
     const results = document.getElementById('results')
     if (results) return resolve(results.textContent)
-    if (Date.now() - started > 15000) {
+    if (Date.now() - started > 30000) {
       const stage = document.getElementById('stage')
       return resolve('TIMEOUT\\ntransform=' + (stage ? stage.style.transform : 'n/a') + '\\nerrors=' + JSON.stringify(window.__errors || []))
     }
@@ -189,6 +214,12 @@ async function runCase(name, kind, workspace, index) {
   const dir = path.join(workspace, `case-${index}`)
   const profile = path.join(dir, 'chrome-profile')
   await mkdir(dir, { recursive: true })
+  /* The viewer imports the bundled Mermaid by a relative path, so the page
+     needs the vendor folder beside it. */
+  await cp(path.join(root, 'editor/vendor'), path.join(dir, 'vendor'), { recursive: true })
+  if (kind === 'formats') {
+    await cp(path.join(root, 'test/formats'), path.join(dir, 'formats'), { recursive: true })
+  }
 
   const mockPath = path.join(dir, 'orca-mock.js')
   await writeFile(mockPath, mockFor(kind))
@@ -253,7 +284,9 @@ async function runCase(name, kind, workspace, index) {
 const cases = [
   ['bytes document (PNG)', 'png'],
   ['text document (SVG)', 'svg'],
-  ['viewBox-only SVG', 'svg-viewbox']
+  ['viewBox-only SVG', 'svg-viewbox'],
+  ['Mermaid document (MMD)', 'mmd'],
+  ['format matrix', 'formats']
 ]
 
 const workspace = await mkdtemp(path.join(os.tmpdir(), 'orca-canvas-harness-'))

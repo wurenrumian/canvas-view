@@ -1,6 +1,7 @@
 # Canvas View (Orca plugin)
 
-An alternative image viewer for the Orca editor tab with **inverted gestures**:
+An alternative viewer for the Orca editor tab — images, SVGs and text diagrams —
+with **inverted gestures**:
 
 | Gesture | Orca's built-in viewer | This plugin |
 | --- | --- | --- |
@@ -28,15 +29,27 @@ only ever reads the file you open.
 
 ## Coverage
 
-- Raster images: `.png` `.apng` `.jpg` `.jpeg` `.gif` `.webp` `.bmp` `.ico` `.avif`
+- Raster images the browser already decodes: `.png` `.apng` `.jpg` `.jpeg` `.gif`
+  `.webp` `.bmp` `.ico` `.avif`
+- Images decoded by the plugin: `.tif` `.tiff` (first page), `.psd` (flattened
+  composite), `.jxl`, `.tga`, `.ppm` `.pgm` `.pbm` `.pnm`, `.qoi`, `.cur`, and
+  `.svgz` (gzip SVG). They are turned into a PNG in the frame and shown through the
+  raster path, so no browser support is needed.
 - SVG: one `text` contribution. Orca matches a custom editor by file name (extension
   or exact name) only, and `contentKind` decides how the file is handed over, not
   which editor is eligible — registering `.svg` twice only added a second, identical
   "Canvas" entry to the editor's view toggle.
+- Diagrams: Mermaid `.mmd` (drawn by Pele, a Mermaid-compatible renderer), Graphviz
+  `.dot` `.gv`, nomnoml `.nomnoml`, Vega-Lite `.vl.json`, and Vega `.vg.json`
+  `.vega.json`. Each is drawn to SVG in the frame by the copy bundled in
+  `editor/vendor` and shown through the same vector path as an SVG. They share the
+  one `text` contribution, so the editor toggle still lists two entries, not eight;
+  Source stays one click away for editing the diagram text.
 
 It takes over the **editor tab** viewer. It does not apply to images opened inside
 markdown previews, the chat lightbox, image diffs, artifacts, or terminal images —
-Orca has no extension point for those surfaces.
+Orca has no extension point for those surfaces. A Mermaid diagram inside a Markdown
+file is still drawn by Orca's preview.
 
 ## How the hand-off works
 
@@ -48,9 +61,14 @@ you are looking at.
 The editor frame receives the document through `orca.document.onDidChange`:
 
 - `content.kind === "bytes"` → raw `ArrayBuffer` + `fileType`, turned into a `blob:` URL
-- `content.kind === "text"` → SVG markup, turned into an `image/svg+xml` blob
+- `content.kind === "text"` → SVG markup or diagram source, turned into an SVG
+- a decoder (`tiff`, `psd`, `jxl`, `tga`, `pnm`, `qoi`) → canvas → PNG blob
+- `svgz` → gzip → SVG; `cur` → a patched ICO header → the browser's icon decoder
+- `mmd` / `dot` / `gv` / `nomnoml` / `vl.json` / `vg.json` / `vega.json` → rendered
+  to SVG markup, then the same blob
 
 No file path or filesystem access is requested, and nothing is ever written back.
+Every library is loaded from the plugin folder, never from the network.
 
 ## Develop / install
 
@@ -79,8 +97,10 @@ update never re-prompts for new access.
 
 `test/run-harness.mjs` loads the real `editor/viewer.html` in headless Chrome with a
 mocked `orca.document`, then drives wheel, drag, keyboard, pinch, a re-sent document
-and a broken file, and asserts the resulting transform. It runs twice: once with a
-`bytes` document (PNG) and once with a `text` document (SVG).
+and a broken file, and asserts the resulting transform. It runs five times: a
+`bytes` document (PNG), a `text` SVG, a viewBox-only SVG, a Mermaid `.mmd` document,
+and a format matrix that loads every other supported type and checks its size, its
+vector/raster path, its colours and — for Graphviz — the dark-theme inversion.
 
 ```bash
 node test/run-harness.mjs
@@ -101,9 +121,26 @@ the harness talks to Chrome over its DevTools WebSocket.
 - SVG is drawn at the zoomed size instead of being stretched by a CSS transform, so
   it stays sharp at every zoom, zooming out included: the stage is only a compositor
   layer while a drag is in flight, never while the zoom changes. Raster images keep
-  the transform scale, which is cheap even at 6400%.
+  the transform scale, which is cheap even at 6400%. Mermaid diagrams take the same
+  SVG path: Pele emits node and edge labels as SVG `<text>`, so they stay
+  vector-sharp too. Graphviz, nomnoml and Vega render to the same path.
 - An SVG's size comes from its `width`/`height` attributes, else its `viewBox`, so a
   drawing without explicit pixel size is not left at the browser's 300×150 default.
+  Pele's and Graphviz's explicit `width`/`height` are read directly.
+- Mermaid diagrams are drawn by Pele. Its palette comes from CSS variables, which the
+  viewer writes into the SVG root, so a theme switch redraws the diagram. Invalid
+  Mermaid shows Pele's parse error in place of the drawing.
+- Pele targets Mermaid 12.1.0 syntax with its own layout and visual style, so a
+  diagram can look different from mermaid.js, and `layout: elk` is not supported.
+- Graphviz and nomnoml draw black line art on transparent, so they are inverted with a
+  CSS filter on a dark theme; the filter is removed again on a light theme. Vega
+  charts keep their own colours and get a white card background instead.
+- Decoded images are first-page / flattened views: a multi-page TIFF shows page one,
+  and a PSD shows its composite, not its layers. Very large images are limited by the
+  browser's canvas size, and a failure is reported in the overlay.
+- Vega and Vega-Lite normally compile expressions with `Function`, which Orca's editor
+  frame refuses. They run through the bundled CSP-safe interpreter (`vega.parse` with
+  `{ ast: true }`), so charts still render with `unsafe-eval` off.
 - When the file changes outside the editor, the viewer keeps the zoom and pan you set
   up (it only re-fits when the drawing itself changes size, or on the first load).
 - The image is kept partially on screen (at least ~64 px in each axis) while panning,
@@ -111,6 +148,25 @@ the harness talks to Chrome over its DevTools WebSocket.
 - Transparent images get a subtle checkerboard background.
 - Colors follow Orca's theme through `--orca-background`, `--orca-foreground` and
   `--orca-border`.
+
+## Third-party code
+
+All of it is bundled under `editor/vendor` and loaded locally. Everything is copied
+unmodified from the npm package except where a vendor README says otherwise (the
+Vega interpreter has one import path rewritten, and vega-util is a three-export
+shim):
+
+- Pele 1.13.0 (MIT) — `editor/vendor/pele`
+- Graphviz 16.1.0 via @viz-js/viz 3.31.0 (MIT wrapper, EPL-1.0 Graphviz) —
+  `editor/vendor/graphviz`
+- nomnoml 1.7.0 and graphre 0.1.3 (MIT) — `editor/vendor/nomnoml`
+- Vega 6.4.0, Vega-Lite 6.5.0, vega-interpreter 2.3.2 (BSD-3-Clause) —
+  `editor/vendor/vega`
+- UTIF 3.1.0 and pako 1.0.11 (MIT) — `editor/vendor/tiff`
+- ag-psd 34.2.4 (MIT) — `editor/vendor/psd`
+- @jsquash/jxl 1.3.0 (Apache-2.0) — `editor/vendor/jxl`
+
+Each folder has its license file and a short README.
 
 ## License
 

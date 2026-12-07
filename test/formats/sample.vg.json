@@ -1,0 +1,48 @@
+{
+  "$schema": "https://vega.github.io/schema/vega/v5.json",
+  "width": 220,
+  "height": 120,
+  "padding": 5,
+  "data": [
+    {
+      "name": "table",
+      "values": [
+        { "x": 1, "y": 2 },
+        { "x": 2, "y": 5 },
+        { "x": 3, "y": 3 }
+      ]
+    }
+  ],
+  "scales": [
+    {
+      "name": "x",
+      "type": "linear",
+      "domain": { "data": "table", "field": "x" },
+      "range": "width"
+    },
+    {
+      "name": "y",
+      "type": "linear",
+      "domain": { "data": "table", "field": "y" },
+      "range": "height"
+    }
+  ],
+  "axes": [
+    { "orient": "bottom", "scale": "x" },
+    { "orient": "left", "scale": "y" }
+  ],
+  "marks": [
+    {
+      "type": "line",
+      "from": { "data": "table" },
+      "encode": {
+        "enter": {
+          "x": { "scale": "x", "field": "x" },
+          "y": { "scale": "y", "field": "y" },
+          "stroke": { "value": "#4c78a8" },
+          "strokeWidth": { "value": 2 }
+        }
+      }
+    }
+  ]
+}
