@@ -82,6 +82,13 @@ window.orca = {
       setTimeout(function () { window.__sendDocument() }, 10)
     }
   },
+  files: {
+    saveAs(options) {
+      window.__saves = window.__saves || []
+      window.__saves.push(options)
+      return Promise.resolve({ status: 'saved' })
+    }
+  },
   on(event, handler) {
     window.__listeners = window.__listeners || {}
     window.__listeners[event] = handler

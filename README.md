@@ -70,6 +70,17 @@ The editor frame receives the document through `orca.document.onDidChange`:
 No file path or filesystem access is requested, and nothing is ever written back.
 Every library is loaded from the plugin folder, never from the network.
 
+## Save a copy
+
+The toolbar's **Save** button hands the document to Orca's save dialog as it
+arrived — the original bytes for an image, the source for a diagram — not the
+PNG or SVG the viewer drew. It appears only in the desktop app, because the
+dialog writes on the machine running Orca; in a remote workspace that is still
+your machine, so a file opened from a remote repository saves locally. The
+plugin never learns the path, and Orca refuses executable or script extensions.
+The suggested name uses the matched extension (`image.png`, `diagram.mmd`),
+since Orca does not tell the frame the file's own name.
+
 ## Develop / install
 
 ```bash

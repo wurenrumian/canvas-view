@@ -204,6 +204,55 @@
     viewport.getAttribute('aria-label')
   )
 
+  /* The toolbar offers a copy only when the host has a save dialog, and the
+     copy carries the document Orca sent, not what the viewer drew. */
+  const saveButton = document.getElementById('save')
+  pass('Save appears when the host can save a copy', !saveButton.hidden && !saveButton.disabled)
+  saveButton.click()
+  const asked = await waitFor(() => (window.__saves || []).length === 1, 5000)
+  const call = asked ? window.__saves[0] : null
+  pass('Save asks the host to save', Boolean(call))
+  if (call) {
+    if (window.__kind === 'png' || window.__kind === 'formats') {
+      const bytes = call.data instanceof ArrayBuffer ? new Uint8Array(call.data) : null
+      pass(
+        'Save hands over the original bytes',
+        bytes !== null &&
+          bytes.length === window.__pngBytes().byteLength &&
+          bytes[0] === 0x89 &&
+          bytes[1] === 0x50,
+        bytes ? bytes.length + ' bytes' : 'not a buffer'
+      )
+      pass(
+        'Save names and types a raster copy',
+        call.suggestedName === 'image.png' && call.mimeType === 'image/png',
+        call.suggestedName + ' ' + call.mimeType
+      )
+    } else if (window.__kind === 'mmd') {
+      pass(
+        'Save hands over the Mermaid source',
+        typeof call.data === 'string' && call.data.indexOf('flowchart') === 0,
+        typeof call.data
+      )
+      pass(
+        'Save names and types a diagram copy',
+        call.suggestedName === 'diagram.mmd' && call.mimeType === 'text/plain',
+        call.suggestedName + ' ' + call.mimeType
+      )
+    } else {
+      pass(
+        'Save hands over the SVG source',
+        typeof call.data === 'string' && call.data.indexOf('<svg') !== -1,
+        typeof call.data
+      )
+      pass(
+        'Save names and types a vector copy',
+        call.suggestedName === 'image.svg' && call.mimeType === 'image/svg+xml',
+        call.suggestedName + ' ' + call.mimeType
+      )
+    }
+  }
+
   const isVector = window.__kind !== 'png'
   if (window.__kind === 'svg-viewbox') {
     pass(

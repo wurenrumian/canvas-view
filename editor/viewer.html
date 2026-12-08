@@ -157,11 +157,12 @@
       <div id="stage"><img id="image" alt="" draggable="false" /></div>
     </div>
 
-    <div id="toolbar" role="toolbar" aria-label="Zoom controls">
+    <div id="toolbar" role="toolbar" aria-label="Canvas controls">
       <button id="zoom-out" type="button" aria-label="Zoom out" title="Zoom out">&minus;</button>
       <button id="zoom" type="button" aria-label="Actual size" title="Actual size">100%</button>
       <button id="zoom-in" type="button" aria-label="Zoom in" title="Zoom in">+</button>
       <button id="fit" type="button" aria-label="Fit to view" title="Fit to view">Fit</button>
+      <button id="save" type="button" aria-label="Save a copy" title="Save a copy" disabled hidden>Save</button>
       <span id="meta"></span>
     </div>
 
@@ -259,6 +260,7 @@
         const hint = document.getElementById('hint')
         const overlay = document.getElementById('overlay')
         const overlayText = document.getElementById('overlay-text')
+        const saveButton = document.getElementById('save')
 
         const media = { width: 0, height: 0, vector: false, ready: false, fileType: '' }
         const view = { scale: 1, x: 0, y: 0, fitted: true }
@@ -276,6 +278,7 @@
         let vegaPromise = null
         let renderToken = 0
         let lastDiagram = null
+        let lastDocument = null
         const classicScripts = new Map()
         const pointers = new Map()
 
@@ -400,6 +403,16 @@
               : 'Drag to pan · Wheel to zoom · Double-click to reset'
           if (mode !== shownHint || hint.textContent !== text) hint.textContent = text
           shownHint = mode
+          hint.classList.add('visible')
+          clearTimeout(hintTimer)
+          hintTimer = setTimeout(() => hint.classList.remove('visible'), HINT_MS)
+        }
+
+        /* A one-off line in the same spot, for the save result. */
+        function flashHint(text) {
+          if (!hint) return
+          hint.textContent = text
+          shownHint = null
           hint.classList.add('visible')
           clearTimeout(hintTimer)
           hintTimer = setTimeout(() => hint.classList.remove('visible'), HINT_MS)
@@ -616,6 +629,9 @@
         document.getElementById('zoom-out').addEventListener('click', () => setScaleAt(view.scale / ZOOM_STEP))
         document.getElementById('zoom').addEventListener('click', () => setScaleAt(1))
         document.getElementById('fit').addEventListener('click', () => fit())
+        saveButton.addEventListener('click', () => {
+          saveCopy()
+        })
 
         if (typeof ResizeObserver !== 'undefined') {
           new ResizeObserver(() => {
@@ -635,6 +651,41 @@
 
         function mimeFor(fileType) {
           return MIME[String(fileType || '').toLowerCase()] || ''
+        }
+
+        /* The save dialog takes its filters from this name's extension. The
+           plugin never learns the file's own name, only the type Orca matched,
+           so the copy gets a neutral one. */
+        function savedCopyName(fileType, isText) {
+          const ext = String(fileType || '').toLowerCase()
+          if (!ext) return ''
+          return (isText && TEXT_RENDERERS[ext] ? 'diagram.' : 'image.') + ext
+        }
+
+        /* Hands Orca the document as it was sent — the original bytes or text,
+           not what the viewer drew from them. The dialog writes on the machine
+           running Orca, which is also the local end of a remote workspace. */
+        async function saveCopy() {
+          const files = window.orca && window.orca.files
+          const doc = lastDocument
+          if (!files || typeof files.saveAs !== 'function' || !doc || !doc.content) return
+          const content = doc.content
+          const isText = content.kind === 'text' && typeof content.text === 'string'
+          const data = isText ? content.text : content.bytes
+          if (!data) return
+          const fileType = String(doc.fileType || '').toLowerCase()
+          const options = {
+            mimeType: mimeFor(fileType) || (isText ? 'text/plain' : 'application/octet-stream'),
+            data
+          }
+          const name = savedCopyName(fileType, isText)
+          if (name) options.suggestedName = name
+          try {
+            const result = await files.saveAs(options)
+            if (result && result.status === 'saved') flashHint('Saved a copy')
+          } catch (error) {
+            showMessage('This file could not be saved.\n' + ((error && error.message) || String(error)))
+          }
         }
 
         function showMessage(text) {
@@ -1341,6 +1392,8 @@
           if (!doc || !doc.content) return
           const payload = doc.content
           const fileType = String(doc.fileType || '').toLowerCase()
+          lastDocument = doc
+          saveButton.disabled = false
 
           /* Any new document, not just another diagram, makes an in-flight
              render obsolete: its result must not replace this one. */
@@ -1424,6 +1477,9 @@
           if (!window.orca || !window.orca.document) {
             showMessage('This viewer must run inside Orca.')
             return
+          }
+          if (window.orca.files && typeof window.orca.files.saveAs === 'function') {
+            saveButton.hidden = false
           }
           try {
             window.orca.document.onDidChange((doc) => {
