@@ -1,6 +1,6 @@
 {
   "name": "orca-canvas-view",
-  "version": "1.2.0",
+  "version": "1.2.1",
   "private": true,
   "description": "Orca plugin: an image, SVG and diagram viewer for the editor tab with drag-to-pan and wheel-to-zoom.",
   "license": "MIT",

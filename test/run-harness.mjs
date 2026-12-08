@@ -219,6 +219,12 @@ async function runCase(name, kind, workspace, index) {
   await cp(path.join(root, 'editor/vendor'), path.join(dir, 'vendor'), { recursive: true })
   if (kind === 'formats') {
     await cp(path.join(root, 'test/formats'), path.join(dir, 'formats'), { recursive: true })
+    /* The binary fixtures live in a base64 table so the plugin folder holds no
+       binary files; Orca's directory refuses a release that bundles them. */
+    const encoded = JSON.parse(await readFile(path.join(root, 'test/formats-b64.json'), 'utf8'))
+    for (const [name, base64] of Object.entries(encoded)) {
+      await writeFile(path.join(dir, 'formats', name), Buffer.from(base64, 'base64'))
+    }
   }
 
   const mockPath = path.join(dir, 'orca-mock.js')

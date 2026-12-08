@@ -2,7 +2,7 @@
   "manifestVersion": 2,
   "id": "canvas-view",
   "name": "Canvas View",
-  "version": "1.2.0",
+  "version": "1.2.1",
   "publisher": "wurenrumian",
   "license": "MIT",
   "description": "Views images, SVGs and text diagrams on a canvas: drag to pan, wheel to zoom.",

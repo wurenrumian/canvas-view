@@ -108,8 +108,11 @@ node test/run-harness.mjs
 
 Chrome is found at the usual install locations; set `CHROME_PATH` to override. The
 Chrome profile and the generated pages live in a temporary folder and are removed
-afterwards, so nothing is written into the plugin folder. Node 22 or newer is needed:
-the harness talks to Chrome over its DevTools WebSocket.
+afterwards, so nothing is written into the plugin folder. The binary fixtures are
+kept base64 in `test/formats-b64.json` and written into that temporary folder before
+the run: the plugin directory refuses a release that bundles binary files, and only
+the fixtures need those bytes. Node 22 or newer is needed: the harness talks to
+Chrome over its DevTools WebSocket.
 
 ## Notes
 
@@ -153,8 +156,8 @@ the harness talks to Chrome over its DevTools WebSocket.
 
 All of it is bundled under `editor/vendor` and loaded locally. Everything is copied
 unmodified from the npm package except where a vendor README says otherwise (the
-Vega interpreter has one import path rewritten, and vega-util is a three-export
-shim):
+Vega interpreter has one import path rewritten, vega-util is a three-export shim,
+and Graphviz's wasm is moved out of `viz.js` into `viz.wasm`):
 
 - Pele 1.13.0 (MIT) — `editor/vendor/pele`
 - Graphviz 16.1.0 via @viz-js/viz 3.31.0 (MIT wrapper, EPL-1.0 Graphviz) —
