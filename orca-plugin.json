@@ -4,7 +4,7 @@
   "name": "Canvas View",
   "version": "1.3.0",
   "publisher": "wurenrumian",
-  "license": "MIT",
+  "license": "LicenseRef-MITNC-1.0",
   "description": "Views images, SVGs and text diagrams on a canvas: drag to pan, wheel to zoom.",
   "author": {
     "name": "wurenrumian"
