@@ -33,8 +33,13 @@ only ever reads the file you open.
   `.webp` `.bmp` `.ico` `.avif`
 - Images decoded by the plugin: `.tif` `.tiff` (first page), `.psd` (flattened
   composite), `.jxl`, `.tga`, `.ppm` `.pgm` `.pbm` `.pnm`, `.qoi`, `.cur`, and
-  `.svgz` (gzip SVG). They are turned into a PNG in the frame and shown through the
-  raster path, so no browser support is needed.
+  `.svgz` (gzip SVG). Bitmap decoders draw straight onto the frame's canvas
+  without a PNG round trip, and `.cur` / `.svgz` feed the browser's decoder, so no
+  browser support for the extra formats is needed. Orca treats a file with no NUL
+  byte as text and then does not offer the `bytes` editor, so the PNM extensions
+  are also listed on the `text` contribution: an ASCII PNM (`P1`–`P3`) is decoded
+  from the text, while a binary one (`P4`–`P6`) is read as bytes when Orca
+  classifies it as binary.
 - SVG: one `text` contribution. Orca matches a custom editor by file name (extension
   or exact name) only, and `contentKind` decides how the file is handed over, not
   which editor is eligible — registering `.svg` twice only added a second, identical
@@ -44,7 +49,10 @@ only ever reads the file you open.
   `.vega.json`. Each is drawn to SVG in the frame by the copy bundled in
   `editor/vendor` and shown through the same vector path as an SVG. They share the
   one `text` contribution, so the editor toggle still lists two entries, not eight;
-  Source stays one click away for editing the diagram text.
+  Source stays one click away for editing the diagram text. `.mmd` and `.mermaid`
+  are Orca's own text file types, so Orca opens those files in Source by default
+  and offers Canvas in the view toggle; the other diagram extensions open in
+  Canvas by default.
 
 It takes over the **editor tab** viewer. It does not apply to images opened inside
 markdown previews, the chat lightbox, image diffs, artifacts, or terminal images —
@@ -56,13 +64,20 @@ file is still drawn by Orca's preview.
 `contributes.customEditors` with `priority: "default"` replaces Orca's built-in viewer
 for the listed extensions. The built-in viewer stays available in the editor's view
 toggle (the choice is remembered per file), so one click switches back for the file
-you are looking at.
+you are looking at. Orca always makes its own text file types (including `.mmd` and
+`.mermaid`) an `option` rather than a `default`, so those files still open in Source
+first.
 
 The editor frame receives the document through `orca.document.onDidChange`:
 
-- `content.kind === "bytes"` → raw `ArrayBuffer` + `fileType`, turned into a `blob:` URL
-- `content.kind === "text"` → SVG markup or diagram source, turned into an SVG
-- a decoder (`tiff`, `psd`, `jxl`, `tga`, `pnm`, `qoi`) → canvas → PNG blob
+- `content.kind === "bytes"` → raw `ArrayBuffer` + `fileType`: browser formats become
+  a `blob:` URL, decoded formats draw onto the bitmap canvas
+- `content.kind === "text"` → SVG markup or diagram source, turned into an SVG.
+  A text document carries no `fileType`, so the viewer tells the formats apart
+  from the source itself: an `<svg` root, an ASCII PNM (`P1`–`P3`) header, a JSON
+  spec (Vega-Lite or Vega), a Graphviz `graph`/`digraph` header, a nomnoml `[...]`
+  line, or a Mermaid diagram keyword (after optional front matter or comments)
+- a decoder (`tiff`, `psd`, `jxl`, `tga`, `pnm`, `qoi`) → bitmap canvas
 - `svgz` → gzip → SVG; `cur` → a patched ICO header → the browser's icon decoder
 - `mmd` / `dot` / `gv` / `nomnoml` / `vl.json` / `vg.json` / `vega.json` → rendered
   to SVG markup, then the same blob
@@ -73,13 +88,19 @@ Every library is loaded from the plugin folder, never from the network.
 ## Save a copy
 
 The toolbar's **Save** button hands the document to Orca's save dialog as it
-arrived — the original bytes for an image, the source for a diagram — not the
-PNG or SVG the viewer drew. It appears only in the desktop app, because the
-dialog writes on the machine running Orca; in a remote workspace that is still
-your machine, so a file opened from a remote repository saves locally. The
-plugin never learns the path, and Orca refuses executable or script extensions.
-The suggested name uses the matched extension (`image.png`, `diagram.mmd`),
-since Orca does not tell the frame the file's own name.
+arrived — the original bytes for an image, the source for a diagram — not what
+the viewer drew. **PNG** exports the rendered image (from the bitmap canvas or
+by rasterizing the SVG), and **SVG** exports the rendered vector markup; both
+appear only when that output is available. The buttons appear only in the
+desktop app, because the dialog writes on the machine running Orca; in a remote
+workspace that is still your machine, so a file opened from a remote repository
+saves locally. The plugin never learns the path, and Orca refuses executable or
+script extensions. The suggested name uses the matched extension (`image.png`,
+`diagram.mmd`), since Orca does not tell the frame the file's own name.
+
+Orca's save dialog accepts at most 64 MiB per payload. The viewer checks that
+limit before calling the host and reports a save failure as a non-blocking hint
+instead of covering the image.
 
 ## Develop / install
 
@@ -108,10 +129,12 @@ update never re-prompts for new access.
 
 `test/run-harness.mjs` loads the real `editor/viewer.html` in headless Chrome with a
 mocked `orca.document`, then drives wheel, drag, keyboard, pinch, a re-sent document
-and a broken file, and asserts the resulting transform. It runs five times: a
+and a broken file, and asserts the resulting transform. It runs six times: a
 `bytes` document (PNG), a `text` SVG, a viewBox-only SVG, a Mermaid `.mmd` document,
-and a format matrix that loads every other supported type and checks its size, its
-vector/raster path, its colours and — for Graphviz — the dark-theme inversion.
+a format matrix that loads every other supported type and checks its size, its
+vector/raster path, its colours, its decoded-canvas path and PNG export, and an
+edge-case run for oversized decoder headers, an SVGZ decompression bomb, the
+64 MiB save limit and a failing save dialog.
 
 ```bash
 node test/run-harness.mjs
@@ -149,9 +172,17 @@ Chrome over its DevTools WebSocket.
 - Graphviz and nomnoml draw black line art on transparent, so they are inverted with a
   CSS filter on a dark theme; the filter is removed again on a light theme. Vega
   charts keep their own colours and get a white card background instead.
+- Orca reads a file as text unless one of its first 8 KiB is a NUL byte, and only a
+  binary document reaches a `bytes` editor. A binary PNM (`P4`–`P6`) without a NUL
+  byte is therefore handed over as text with its bytes replaced and cannot be shown
+  (an all-black `P4` is such a file); ASCII PNM (`P1`–`P3`) is decoded from the text.
 - Decoded images are first-page / flattened views: a multi-page TIFF shows page one,
-  and a PSD shows its composite, not its layers. Very large images are limited by the
-  browser's canvas size, and a failure is reported in the overlay.
+  and a PSD shows its composite, not its layers. Decoder output is capped at
+  32768 px per side and 32 megapixels (headers are checked before allocation where
+  the format exposes them, matching Orca's preview safety limits), and an SVGZ
+  stays under 32 MiB after decompression; a failure is reported in the overlay.
+- A press that moves 3 px or less does not pan, so clicking or a small hand jitter
+  leaves the view and fitted state alone.
 - Vega and Vega-Lite normally compile expressions with `Function`, which Orca's editor
   frame refuses. They run through the bundled CSP-safe interpreter (`vega.parse` with
   `{ ast: true }`), so charts still render with `unsafe-eval` off.

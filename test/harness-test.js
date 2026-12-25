@@ -7,8 +7,10 @@
   const stage = document.getElementById('stage')
   const viewport = document.getElementById('viewport')
   const image = document.getElementById('image')
+  const bitmap = document.getElementById('bitmap')
   const overlay = document.getElementById('overlay')
   const overlayText = document.getElementById('overlay-text')
+  const hint = document.getElementById('hint')
 
   const sleep = (ms) => new Promise((resolve) => setTimeout(resolve, ms))
 
@@ -24,9 +26,11 @@
   /* The size the viewer reports for the file: an SVG's viewBox size can differ
      from image.naturalWidth, so the viewer publishes what it uses. */
   const sourceSize = () => ({
-    width: Number(image.dataset.sourceWidth) || image.naturalWidth,
-    height: Number(image.dataset.sourceHeight) || image.naturalHeight
+    width: Number(stage.dataset.sourceWidth) || Number(image.dataset.sourceWidth) || image.naturalWidth,
+    height: Number(stage.dataset.sourceHeight) || Number(image.dataset.sourceHeight) || image.naturalHeight
   })
+
+  const visibleSource = () => (stage.dataset.source === 'bitmap' ? bitmap : image)
 
   /* Rasters scale through the stage transform, vectors grow the img box, so the
      scale comes from whichever one the file type uses. */
@@ -62,6 +66,111 @@
     document.body.appendChild(pre)
   }
 
+  const sendBytes = (fileType, bytes) => {
+    window.__send({
+      readOnly: true,
+      fileType,
+      content: { kind: 'bytes', bytes: bytes.buffer ? bytes.buffer.slice(bytes.byteOffset, bytes.byteOffset + bytes.byteLength) : bytes }
+    })
+  }
+
+  const expectRejectedDocument = async (label, fileType, bytes, pattern) => {
+    const beforeText = overlayText.textContent
+    sendBytes(fileType, bytes)
+    const shown = await waitFor(
+      () =>
+        overlay.classList.contains('visible') &&
+        overlayText.textContent !== beforeText &&
+        pattern.test(overlayText.textContent),
+      10000
+    )
+    pass(label, shown, overlayText.textContent)
+  }
+
+  const runEdges = async () => {
+    const loaded = await waitFor(
+      () => (stage.dataset.render || '') !== '' && read() !== null && !overlay.classList.contains('visible'),
+      5000
+    )
+    pass('the edge-case document loads', loaded, overlayText.textContent)
+    if (!loaded) return
+
+    const saveButton = document.getElementById('save')
+    window.__failSave = true
+    const savesBeforeFailure = (window.__saves || []).length
+    saveButton.click()
+    const failed = await waitFor(
+      () => hint.classList.contains('visible') && /Could not save/.test(hint.textContent),
+      5000
+    )
+    pass(
+      'a failed save shows a hint without covering the image',
+      failed && !overlay.classList.contains('visible'),
+      hint.textContent
+    )
+    pass('a failed save does not claim success', (window.__saves || []).length === savesBeforeFailure + 1)
+    window.__failSave = false
+
+    const tga = new Uint8Array(18)
+    tga[2] = 2
+    tga[12] = 0xff
+    tga[13] = 0xff
+    tga[14] = 0xff
+    tga[15] = 0xff
+    tga[16] = 24
+    await expectRejectedDocument('an oversized TGA header is rejected before allocating', 'tga', tga, /safety limit/i)
+
+    const qoi = new Uint8Array(22)
+    qoi.set([0x71, 0x6f, 0x69, 0x66])
+    const qoiView = new DataView(qoi.buffer)
+    qoiView.setUint32(4, 100000, false)
+    qoiView.setUint32(8, 100000, false)
+    await expectRejectedDocument('an oversized QOI header is rejected before allocating', 'qoi', qoi, /safety limit/i)
+
+    await expectRejectedDocument(
+      'an oversized PNM header is rejected before allocating',
+      'ppm',
+      new TextEncoder().encode('P6\n100000 100000\n255\n'),
+      /safety limit/i
+    )
+
+    const psd = new Uint8Array(26)
+    psd.set([0x38, 0x42, 0x50, 0x53])
+    const psdView = new DataView(psd.buffer)
+    psdView.setUint16(4, 1, false)
+    psdView.setUint16(12, 3, false)
+    psdView.setUint32(14, 100000, false)
+    psdView.setUint32(18, 100000, false)
+    psdView.setUint16(22, 8, false)
+    psdView.setUint16(24, 3, false)
+    await expectRejectedDocument('an oversized PSD header is rejected before allocating', 'psd', psd, /safety limit/i)
+
+    const zeros = new Uint8Array(33 * 1024 * 1024)
+    const compressed = new Blob([zeros]).stream().pipeThrough(new CompressionStream('gzip'))
+    const bomb = await new Response(compressed).arrayBuffer()
+    await expectRejectedDocument(
+      'an SVGZ gzip bomb stops at the decompression limit',
+      'svgz',
+      bomb,
+      /larger than the 32 MiB preview limit/i
+    )
+
+    const savesBeforeLarge = (window.__saves || []).length
+    window.__send({
+      readOnly: true,
+      fileType: 'tga',
+      content: { kind: 'bytes', bytes: new ArrayBuffer(64 * 1024 * 1024 + 1) }
+    })
+    saveButton.click()
+    const limited = await waitFor(() => /64 MiB/.test(hint.textContent), 3000)
+    pass(
+      'a copy over 64 MiB is refused before Orca sees it',
+      limited && (window.__saves || []).length === savesBeforeLarge,
+      hint.textContent
+    )
+    pass('the limit cases raise no uncaught errors', (window.__errors || []).length === 0, JSON.stringify(window.__errors || []))
+  }
+
   /* One pass over every extra format: each one is sent as a document, drawn,
      and checked for size and for the vector/raster path it should take. */
   const runFormats = async () => {
@@ -70,7 +179,6 @@
       { name: 'nomnoml', file: 'sample.nomnoml', kind: 'text', fileType: 'nomnoml', vector: true, width: 80, height: 80 },
       { name: 'Vega-Lite', file: 'sample.vl.json', kind: 'text', fileType: 'vl.json', vector: true, width: 60, height: 100 },
       { name: 'Vega', file: 'sample.vg.json', kind: 'text', fileType: 'vg.json', vector: true, width: 100, height: 60 },
-      { name: 'Vega-Lite under a .json fileType', file: 'sample.vl.json', kind: 'text', fileType: 'json', vector: true, width: 60, height: 100 },
       { name: 'SVGZ', file: 'sample.svgz', kind: 'bytes', fileType: 'svgz', vector: true, width: 400, height: 200 },
       { name: 'TIFF', file: 'sample.tif', kind: 'bytes', fileType: 'tif', vector: false, width: 40, height: 30, colors: true },
       { name: 'PSD', file: 'sample.psd', kind: 'bytes', fileType: 'psd', vector: false, width: 40, height: 30, colors: true },
@@ -78,31 +186,36 @@
       { name: 'TGA', file: 'sample.tga', kind: 'bytes', fileType: 'tga', vector: false, width: 40, height: 30, colors: true },
       { name: 'TGA (RLE)', file: 'sample-rle.tga', kind: 'bytes', fileType: 'tga', vector: false, width: 40, height: 30, colors: true },
       { name: 'PPM', file: 'sample.ppm', kind: 'bytes', fileType: 'ppm', vector: false, width: 40, height: 30, colors: true },
-      { name: 'PPM (ASCII)', file: 'sample-ascii.ppm', kind: 'bytes', fileType: 'ppm', vector: false, width: 40, height: 30, colors: true },
+      { name: 'PPM (ASCII)', file: 'sample-ascii.ppm', kind: 'text', fileType: 'ppm', vector: false, width: 40, height: 30, colors: true },
       { name: 'PGM', file: 'sample.pgm', kind: 'bytes', fileType: 'pgm', vector: false, width: 40, height: 30 },
       { name: 'PBM', file: 'sample.pbm', kind: 'bytes', fileType: 'pbm', vector: false, width: 40, height: 30 },
       { name: 'QOI', file: 'sample.qoi', kind: 'bytes', fileType: 'qoi', vector: false, width: 40, height: 30, colors: true },
       { name: 'CUR', file: 'sample.cur', kind: 'bytes', fileType: 'cur', vector: false, width: 30, height: 30, colors: true }
     ]
 
-    /* Let the initial document land before replacing it, and only treat a
-       format as drawn once its own onload has published the new blob. */
+    /* Let the initial document land before replacing it. */
     await waitFor(
-      () => image.dataset.src && image.dataset.src === image.getAttribute('src'),
+      () => (stage.dataset.render || '') !== '' && read() !== null && !overlay.classList.contains('visible'),
       5000
     )
 
     for (const format of formats) {
-      const before = image.dataset.src
+      const before = stage.dataset.render || ''
       const content =
         format.kind === 'text'
           ? { kind: 'text', text: await (await fetch('./formats/' + format.file)).text() }
           : { kind: 'bytes', bytes: await (await fetch('./formats/' + format.file)).arrayBuffer() }
-      window.__send({ readOnly: true, fileType: format.fileType, content })
+      /* Orca sends a file type only with bytes documents; text sources carry
+         the type in their own syntax. */
+      window.__send({
+        readOnly: true,
+        ...(format.kind === 'bytes' ? { fileType: format.fileType } : {}),
+        content
+      })
       const drawn = await waitFor(
         () =>
-          image.dataset.src === image.getAttribute('src') &&
-          image.dataset.src !== before &&
+          (stage.dataset.render || '') !== '' &&
+          stage.dataset.render !== before &&
           read() !== null &&
           !overlay.classList.contains('visible'),
         20000
@@ -122,14 +235,21 @@
           : stage.style.transform.includes('scale('),
         stage.style.transform
       )
+      if (!format.vector && format.fileType !== 'cur') {
+        pass(
+          format.name + ' draws directly on the bitmap canvas',
+          stage.dataset.source === 'bitmap' && !bitmap.hidden && image.hidden,
+          'source=' + stage.dataset.source + ' bitmapHidden=' + bitmap.hidden + ' imageHidden=' + image.hidden
+        )
+      }
       if (format.colors) {
         /* Every colour sample is a red (top) -> blue (bottom) gradient, so a
            swapped channel (RGBA vs BGRA) or a row-order flip shows up here. */
         const probe = document.createElement('canvas')
-        probe.width = image.naturalWidth
-        probe.height = image.naturalHeight
+        probe.width = Math.round(size.width)
+        probe.height = Math.round(size.height)
         const context = probe.getContext('2d')
-        context.drawImage(image, 0, 0)
+        context.drawImage(visibleSource(), 0, 0)
         const top = context.getImageData(0, 0, 1, 1).data
         const bottom = context.getImageData(0, probe.height - 1, 1, 1).data
         pass(
@@ -137,6 +257,40 @@
           top[0] > top[2] + 20 && bottom[2] > bottom[0] + 20,
           'top=' + Array.from(top).slice(0, 3).join(',') + ' bottom=' + Array.from(bottom).slice(0, 3).join(',')
         )
+      }
+      if (format.name === 'TGA') {
+        const exportPng = document.getElementById('export-png')
+        const exportSvg = document.getElementById('export-svg')
+        pass(
+          'a decoded format offers PNG export only',
+          !exportPng.hidden && !exportPng.disabled && exportSvg.hidden,
+          'pngHidden=' + exportPng.hidden + ' svgHidden=' + exportSvg.hidden
+        )
+        const savesBefore = (window.__saves || []).length
+        exportPng.click()
+        const asked = await waitFor(() => (window.__saves || []).length === savesBefore + 1, 5000)
+        const exportCall = asked ? window.__saves[savesBefore] : null
+        pass('decoded PNG export asks the host to save', Boolean(exportCall))
+        if (exportCall) {
+          const bytes = exportCall.data instanceof ArrayBuffer ? new Uint8Array(exportCall.data) : null
+          pass(
+            'decoded PNG export writes a PNG',
+            bytes !== null && bytes.length > 8 && bytes[0] === 0x89 && bytes[1] === 0x50,
+            bytes ? bytes.length + ' bytes' : 'not a buffer'
+          )
+          pass(
+            'decoded PNG export names and types a PNG',
+            exportCall.suggestedName === 'image.png' && exportCall.mimeType === 'image/png',
+            exportCall.suggestedName + ' ' + exportCall.mimeType
+          )
+          const exportedBitmap = await createImageBitmap(new Blob([exportCall.data], { type: 'image/png' }))
+          pass(
+            'decoded PNG export keeps the image size',
+            exportedBitmap.width === Math.round(size.width) && exportedBitmap.height === Math.round(size.height),
+            exportedBitmap.width + 'x' + exportedBitmap.height
+          )
+          exportedBitmap.close()
+        }
       }
       if (format.fileType === 'dot') {
         document.documentElement.classList.add('dark')
@@ -161,6 +315,12 @@
 
   if (window.__kind === 'formats') {
     await runFormats()
+    finish()
+    return
+  }
+
+  if (window.__kind === 'edges') {
+    await runEdges()
     finish()
     return
   }
@@ -249,6 +409,61 @@
         'Save names and types a vector copy',
         call.suggestedName === 'image.svg' && call.mimeType === 'image/svg+xml',
         call.suggestedName + ' ' + call.mimeType
+      )
+    }
+  }
+
+  const exportPng = document.getElementById('export-png')
+  const exportSvg = document.getElementById('export-svg')
+  pass('PNG export appears after the image loads', !exportPng.hidden && !exportPng.disabled)
+  if (window.__kind === 'png') {
+    pass('SVG export is hidden for a raster image', exportSvg.hidden)
+  } else {
+    pass('SVG export appears for a vector image', !exportSvg.hidden && !exportSvg.disabled)
+  }
+  const savesBeforePng = (window.__saves || []).length
+  exportPng.click()
+  const pngAsked = await waitFor(() => (window.__saves || []).length === savesBeforePng + 1, 5000)
+  const pngCall = pngAsked ? window.__saves[savesBeforePng] : null
+  pass('PNG export asks the host to save', Boolean(pngCall))
+  if (pngCall) {
+    const bytes = pngCall.data instanceof ArrayBuffer ? new Uint8Array(pngCall.data) : null
+    pass(
+      'PNG export writes a PNG',
+      bytes !== null && bytes.length > 8 && bytes[0] === 0x89 && bytes[1] === 0x50,
+      bytes ? bytes.length + ' bytes' : 'not a buffer'
+    )
+    const expectedPngName = window.__kind === 'mmd' ? 'diagram.png' : 'image.png'
+    pass(
+      'PNG export names and types a PNG',
+      pngCall.suggestedName === expectedPngName && pngCall.mimeType === 'image/png',
+      pngCall.suggestedName + ' ' + pngCall.mimeType
+    )
+    const exportedPng = await createImageBitmap(new Blob([pngCall.data], { type: 'image/png' }))
+    pass(
+      'PNG export keeps the image size',
+      exportedPng.width === Math.round(nw) && exportedPng.height === Math.round(nh),
+      exportedPng.width + 'x' + exportedPng.height + ' expected ' + Math.round(nw) + 'x' + Math.round(nh)
+    )
+    exportedPng.close()
+  }
+  if (window.__kind !== 'png') {
+    const savesBeforeSvg = (window.__saves || []).length
+    exportSvg.click()
+    const svgAsked = await waitFor(() => (window.__saves || []).length === savesBeforeSvg + 1, 5000)
+    const svgCall = svgAsked ? window.__saves[savesBeforeSvg] : null
+    pass('SVG export asks the host to save', Boolean(svgCall))
+    if (svgCall) {
+      pass(
+        'SVG export hands over SVG markup',
+        typeof svgCall.data === 'string' && svgCall.data.indexOf('<svg') !== -1,
+        typeof svgCall.data
+      )
+      const expectedSvgName = window.__kind === 'mmd' ? 'diagram.svg' : 'image.svg'
+      pass(
+        'SVG export names and types an SVG',
+        svgCall.suggestedName === expectedSvgName && svgCall.mimeType === 'image/svg+xml',
+        svgCall.suggestedName + ' ' + svgCall.mimeType
       )
     }
   }
@@ -346,6 +561,17 @@
   wheel({ deltaY: 300, clientX: cx, clientY: cy })
   const zoomedOut = read()
   pass('wheel down zooms out', zoomedOut.s < beforeOut.s, beforeOut.s.toFixed(3) + ' -> ' + zoomedOut.s.toFixed(3))
+
+  const beforeJitter = read()
+  pointer('pointerdown', { pointerId: 6, pointerType: 'mouse', button: 0, buttons: 1, clientX: 200, clientY: 200 })
+  pointer('pointermove', { pointerId: 6, pointerType: 'mouse', buttons: 1, clientX: 202, clientY: 201 })
+  pointer('pointerup', { pointerId: 6, pointerType: 'mouse', clientX: 202, clientY: 201 })
+  const afterJitter = read()
+  pass(
+    'a click below the drag threshold does not pan',
+    Math.abs(afterJitter.x - beforeJitter.x) < 1e-6 && Math.abs(afterJitter.y - beforeJitter.y) < 1e-6,
+    'dx=' + (afterJitter.x - beforeJitter.x).toFixed(2) + ' dy=' + (afterJitter.y - beforeJitter.y).toFixed(2)
+  )
 
   const panStart = read()
   pointer('pointerdown', { pointerId: 7, pointerType: 'mouse', button: 0, buttons: 1, clientX: 200, clientY: 200 })

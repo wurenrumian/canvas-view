@@ -3,3 +3,6 @@
 
 # dependencies, if the tests ever need any
 node_modules/
+
+# project process memory (./tmp)
+/tmp/

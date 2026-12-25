@@ -53,11 +53,11 @@ const sleep = (ms) => new Promise((resolve) => setTimeout(resolve, ms))
 
 function mockFor(kind) {
   const documentSource =
-    kind === 'png' || kind === 'formats'
+    kind === 'png' || kind === 'formats' || kind === 'edges'
       ? `{ version: 1, readOnly: true, fileType: 'png', content: { kind: 'bytes', bytes: window.__pngBytes() } }`
       : kind === 'mmd'
-        ? `{ version: 1, readOnly: true, fileType: 'mmd', content: { kind: 'text', text: ${JSON.stringify(mmdText)} } }`
-        : `{ version: 1, readOnly: true, fileType: 'svg', content: { kind: 'text', text: ${
+        ? `{ version: 1, readOnly: true, content: { kind: 'text', text: ${JSON.stringify(mmdText)} } }`
+        : `{ version: 1, readOnly: true, content: { kind: 'text', text: ${
             kind === 'svg-viewbox' ? JSON.stringify(viewBoxSvgText) : JSON.stringify(svgText)
           } } }`
 
@@ -86,6 +86,7 @@ window.orca = {
     saveAs(options) {
       window.__saves = window.__saves || []
       window.__saves.push(options)
+      if (window.__failSave) return Promise.reject(new Error('dialog unavailable'))
       return Promise.resolve({ status: 'saved' })
     }
   },
@@ -124,7 +125,6 @@ window.__sendBrokenMermaid = function () {
   window.__handler({
     version: 98,
     readOnly: true,
-    fileType: 'mmd',
     content: { kind: 'text', text: 'flowchart LR\\n  A -->' }
   })
 }
@@ -299,7 +299,8 @@ const cases = [
   ['text document (SVG)', 'svg'],
   ['viewBox-only SVG', 'svg-viewbox'],
   ['Mermaid document (MMD)', 'mmd'],
-  ['format matrix', 'formats']
+  ['format matrix', 'formats'],
+  ['limit and save edge cases', 'edges']
 ]
 
 const workspace = await mkdtemp(path.join(os.tmpdir(), 'orca-canvas-harness-'))
